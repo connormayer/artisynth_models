@@ -22,6 +22,7 @@ import artisynth.core.femmodels.FemModel.IncompMethod;
 import artisynth.core.femmodels.FemModel.SurfaceRender;
 import artisynth.core.femmodels.FemModel3d;
 import artisynth.core.femmodels.FemMuscleModel;
+import artisynth.core.femmodels.MuscleBundle;
 import artisynth.core.femmodels.FemMuscleStiffener;
 import artisynth.core.femmodels.FemNode;
 import artisynth.core.femmodels.FemNode3d;
@@ -32,6 +33,12 @@ import artisynth.core.mechmodels.MechModel;
 import artisynth.core.mechmodels.Muscle;
 import artisynth.core.mechmodels.RigidBody;
 import artisynth.core.modelbase.StepAdjustment;
+import artisynth.core.inverse.InverseManager;
+import artisynth.core.inverse.InverseManager.ProbeID;
+import artisynth.core.inverse.TargetPoint;
+import artisynth.core.inverse.TrackingController;
+import artisynth.core.probes.NumericInputProbe;
+import maspack.interpolation.Interpolation;
 import artisynth.core.probes.NumericOutputProbe;
 import artisynth.core.util.ArtisynthPath;
 import artisynth.core.workspace.DriverInterface;
@@ -123,6 +130,9 @@ public class InverseJawTongue extends BadinJawHyoid {
       
       // attaches singular probe to tongue
       addTongueProbe();
+
+      // Add inverse tracking controller and a small example target trajectory.
+      addProbeInverseController();
 
       if (collideTongueMaxilla) {
          addContact("maxilla"); // palate
@@ -282,9 +292,7 @@ public class InverseJawTongue extends BadinJawHyoid {
       }
 
 
-      // --------------------------------------------------------------
-      // Find the last dynamic FEM node
-      // --------------------------------------------------------------
+      // Find the last dynamic FEM node to attach probe
 
       probeNode = null;
 
@@ -307,9 +315,7 @@ public class InverseJawTongue extends BadinJawHyoid {
       }
 
 
-      // --------------------------------------------------------------
       // Make the probed node visible
-      // --------------------------------------------------------------
 
       RenderProps.setVisible(
          probeNode,
@@ -325,16 +331,10 @@ public class InverseJawTongue extends BadinJawHyoid {
 
       RenderProps.setPointRadius(
          probeNode,
-         2.0);
+         4.0);
 
 
-      // --------------------------------------------------------------
       // Print information
-      // --------------------------------------------------------------
-
-      System.out.println(
-         "------------------------------------------------");
-
       System.out.println(
          "Tongue edge probe");
 
@@ -350,13 +350,8 @@ public class InverseJawTongue extends BadinJawHyoid {
          "Dynamic: "
          + probeNode.isDynamic());
 
-      System.out.println(
-         "------------------------------------------------");
 
-
-      // --------------------------------------------------------------
       // Create output probe
-      // --------------------------------------------------------------
 
       NumericOutputProbe probe =
          new NumericOutputProbe(
@@ -379,6 +374,67 @@ public class InverseJawTongue extends BadinJawHyoid {
          probe);
    }
 
+
+   // creates inverse controller, currently hardcoded distance 
+   
+   protected TrackingController trackingController = null;
+   protected TargetPoint probeTarget = null;
+
+   protected void addProbeInverseController() {
+      if (tongue == null || probeNode == null) {
+         System.err.println(
+            "Cannot create inverse controller");
+         return;
+      }
+
+      trackingController = new TrackingController(myJawModel, "probeTracking");
+      addController(trackingController);
+
+      // Add only the SL to the exciter
+      MuscleBundle slBundle = null;
+
+      for (MuscleBundle bundle : tongue.getMuscleBundles()) {
+         if (bundle.getName() == ("SL")) {
+            slBundle = bundle;
+            trackingController.addExciter(slBundle);
+            break;
+         }
+      }
+
+      probeTarget = trackingController.addPointTarget(probeNode);
+      trackingController.setL2Regularization(0.01);
+      
+      // TEST DUMMY VALUES
+      double startTime = 0.0;
+      double stopTime = 1.0;
+      double displacement = 5.0;
+
+      Point3d p0 = new Point3d(probeNode.getPosition());
+      double x0 = p0.x;
+      double y0 = p0.y;
+      double z0 = p0.z;
+
+      NumericInputProbe targetProbe = new NumericInputProbe(probeTarget, "position", startTime, stopTime);
+      targetProbe.setName("tongue probe target positions");
+      // TEST DISPLACEMENT, THIS SHOULD BE MODIFIABLE
+      targetProbe.addData(new double[] {x0, y0, z0, x0 + displacement}, stopTime);
+      targetProbe.setInterpolationOrder(Interpolation.Order.Cubic);
+      addInputProbe(targetProbe);
+      
+      // OUTPUT FILES
+      NumericOutputProbe excitationProbe = InverseManager.createOutputProbe(trackingController, ProbeID.COMPUTED_EXCITATIONS, "computed_excitations.txt", startTime, stopTime, -1);
+      addOutputProbe(excitationProbe);
+
+      NumericOutputProbe sourceProbe = InverseManager.createOutputProbe(trackingController, ProbeID.SOURCE_POSITIONS, "tracked_probe_positions.txt", startTime, stopTime, -1);
+      addOutputProbe(sourceProbe);
+
+      InverseManager.addInversePanel(this, trackingController);
+      trackingController.setProbeDuration(stopTime);
+
+      // DEBUG 
+      System.out.println("Inverse tracking controller created.");
+      System.out.println("Target starts at: " + p0);
+   }
 
    public static FemNode3d[] getHyoidAttachments(FemModel3d fem) {
       Integer[] attachedNodeIndices =
