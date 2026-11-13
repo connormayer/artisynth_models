@@ -1,305 +1,68 @@
+
 package artisynth.models.jawTongue;
 
 import java.awt.Color;
-import java.io.File;
-import java.io.FileReader;
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.LinkedList;
+import java.io.File;
 
-import maspack.geometry.PolygonalMesh;
-import maspack.geometry.Vertex3d;
-import maspack.matrix.Point3d;
-import maspack.matrix.RigidTransform3d;
-import maspack.matrix.VectorNd;
-import maspack.properties.PropertyList;
-import maspack.render.RenderProps;
-import maspack.render.Renderer.LineStyle;
-import maspack.render.Renderer.PointStyle;
-import maspack.render.GL.GLViewer;
-import maspack.util.ReaderTokenizer;
-import artisynth.core.femmodels.FemModel.IncompMethod;
-import artisynth.core.femmodels.FemModel.SurfaceRender;
-import artisynth.core.femmodels.FemModel3d;
-import artisynth.core.femmodels.FemMuscleModel;
 import artisynth.core.femmodels.MuscleBundle;
-import artisynth.core.femmodels.FemMuscleStiffener;
-import artisynth.core.femmodels.FemNode;
 import artisynth.core.femmodels.FemNode3d;
-import artisynth.core.gui.ControlPanel;
-import artisynth.core.gui.FemControlPanel;
-import artisynth.core.mechmodels.CollisionManager;
-import artisynth.core.mechmodels.MechModel;
-import artisynth.core.mechmodels.Muscle;
-import artisynth.core.mechmodels.RigidBody;
-import artisynth.core.modelbase.StepAdjustment;
 import artisynth.core.inverse.InverseManager;
 import artisynth.core.inverse.InverseManager.ProbeID;
 import artisynth.core.inverse.TargetPoint;
 import artisynth.core.inverse.TrackingController;
 import artisynth.core.probes.NumericInputProbe;
-import maspack.interpolation.Interpolation;
 import artisynth.core.probes.NumericOutputProbe;
+import artisynth.core.probes.TracingProbe;
 import artisynth.core.util.ArtisynthPath;
-import artisynth.core.workspace.DriverInterface;
-import artisynth.models.tongue3d.FemMuscleTongueDemo;
-import artisynth.models.tongue3d.HexTongueDemo;
-import artisynth.models.tongue3d.TetTongueDemo;
+import maspack.interpolation.Interpolation;
+import maspack.render.RenderProps;
 
-public class InverseJawTongue extends BadinJawHyoid {
+public class InverseJawTongue extends BadinJawHyoidTongue {
 
-   public String getAbout() {
-      return "A 3D dynamically coupled rigid-body jaw and FEM tongue model for studying speech and chewing biomechanics.\n\n"
-         +
-         "The model was developed by Ian Stavness, please cite: \n"
-         +
-         "Ian Stavness, John E Lloyd, Yohan Payan, and Sidney Fels. "
-         +
-         "Coupled Hard-Soft Tissue Simulation with Contact and Constraints Applied to Jaw-Tongue-Hyoid Dynamics. "
-         +
-         "International Journal for Numerical Methods in Biomedical Engineering, 27:367-390, 2011.";
-   }
+   public void build(String[] args) throws IOException {
 
-   boolean drawContacts = false;
-   boolean collideTongueMaxilla = true;
-   boolean collideTongueJaw = true;
-   boolean addStaticBadinGeometry = false;
-   boolean addSoftPalateModel = false;
+      super.build(args);
 
-   boolean useLinearMaterial = false;
-   boolean useIcpMuscleDefs = true;
-   boolean useIncompressibleConstraint = true;
-   boolean doActivationStiffening = true;
-   
-   public static final TongueType DEFAULT_TONGUE_TYPE = TongueType.HexLineMuscles;
-   
-   public enum TongueType {
-      TetLineMuscles,
-      HexLineMuscles,
-      HexElementMuscles,
-   }
+      File workingDir = new File(
+         ArtisynthPath.getSrcRelativePath(
+            InverseJawTongue.class, "inverseData"));
 
-   protected FemMuscleModel tongue;
-   protected FemMuscleStiffener stiffener = null;
-   VectorNd tongueContour = new VectorNd();
-   
-   // single node for inverse solver
-   protected FemNode3d probeNode = null;
-
-
-
-   public static PropertyList myProps =
-      new PropertyList(InverseJawTongue.class, BadinJawHyoid.class);
-
-   static {
-      myProps.addReadOnly(
-         "tongueContour", "contour of tongue mesh in mid-sagittal plane", null);
-   }
-
-   public PropertyList getAllPropertyInfo() {
-      return myProps;
-   }
-
-   @Override
-   public StepAdjustment advance(
-      double t0, double t1, int flags) {
-      if (stiffener != null && doActivationStiffening) {
-         stiffener.updateElemStiffnesses();
-      }
-      return super.advance(t0, t1, flags);
-   }
-
-   public InverseJawTongue () {
-      super();
-   }
-
-   @Override
-   public void build (String[] args) throws IOException {
-      super.build (args);
-      
-      TongueType tongueType = DEFAULT_TONGUE_TYPE;
-      try {
-       tongueType = TongueType.valueOf (args[0]);
-      } catch (Exception e) {
-         // use default
-      }
-      
-      addTongueToJaw(tongueType);
-
-      attachTongueToJaw();
-      
-      // attaches singular probe to tongue
-      addTongueProbe();
-
-      // Add inverse tracking controller and a small example target trajectory.
-      addProbeInverseController();
-
-      if (collideTongueMaxilla) {
-         addContact("maxilla"); // palate
-         myJawModel.setPenetrationTol(0.002);
+      if (!workingDir.exists()) {
+         System.out.println(
+            "Creating inverseData directory.");
+         workingDir.mkdirs();
       }
 
-      if (collideTongueJaw) {
-         addContact("jaw");
-      }
+      ArtisynthPath.setWorkingFolder(workingDir);
 
-      if (drawContacts) {
-         showCollisions(collideTongueJaw || collideTongueMaxilla);
-      }
+      TrackingController tcon =
+         new TrackingController(myJawModel, "tcon");
 
-      if (fixHyoid) {
-         myJawModel.rigidBodies().get("hyoid").setDynamic(false);
-      }
+      addController(tcon);
 
-      if (addStaticBadinGeometry) {
-         String[] meshNames = new String[] { "badinskin", "badinpalate" };
-         Color[] meshColor = new Color[] { new Color(.3f, .3f, .4f), null };
-         for (int i = 0; i < meshNames.length; i++) {
-            RigidBody body =
-               addBody("badinskin", regGeomDir + meshNames[i] + ".obj");
-            RenderProps.setVisible(body, true);
-            Color color =
-               (meshColor[i] == null ? new Color(1f, .8f, .6f) : meshColor[i]);
-            RenderProps.setFaceColor(body, color);
-         }
-      }
+      MuscleBundle slBundle = null;
 
-      // if (addSoftPalateModel)
-      // addSoftPalate ();
+      for (MuscleBundle bundle : tongue.getMuscleBundles()) {
 
-      String[] redundantMuscles =
-         new String[] { "lgh", "lam", "lpm", "rgh", "ram", "rpm" };
-      for (String muscleName : redundantMuscles) {
-         if (myJawModel.axialSprings().get(muscleName) != null) {
-            Muscle m =
-               (Muscle)myJawModel.axialSprings().get(muscleName);
-            m.setEnabled(false);
-            RenderProps.setVisible(m, false);
-         }
-      }
-
-      RenderProps.setVisible(myJawModel.frameMarkers(), false);
-   }
-
-   public void addTongueToJaw(TongueType tt) {
-      System.out.println("adding tongue of type "+tt.toString ());
-      switch(tt) {
-         case TetLineMuscles:
-            tongue = TetTongueDemo.createTetTongue(useLinearMaterial, useIcpMuscleDefs);
-            tongue.scaleDistance(m2mm);
-            
-            stiffener = new FemMuscleStiffener(tongue);
-
-            RenderProps.setPointStyle(tongue, PointStyle.SPHERE);
-            RenderProps.setPointRadius(tongue, 1);
-            RenderProps.setLineWidth(tongue, 1);
-            RenderProps.setLineStyle(tongue.getMuscleBundles(), LineStyle.CYLINDER);
-            RenderProps.setLineRadius(tongue.getMuscleBundles(), 0.3);
-            RenderProps.setVisible(tongue.getNodes(), false);
-            RenderProps.setVisible(tongue.getElements(), true);
-            RenderProps.setLineWidth(tongue.getElements(), 1);
-            
+         if ("SL".equals(bundle.getName())) {
+            slBundle = bundle;
+            tcon.addExciter(slBundle);
             break;
-         case HexLineMuscles:
-            tongue = HexTongueDemo.createHexTongue(useLinearMaterial, useIcpMuscleDefs);
-            tongue.scaleDistance(m2mm);
-            
-            stiffener = new FemMuscleStiffener(tongue);
-
-            RenderProps.setPointStyle(tongue, PointStyle.SPHERE);
-            RenderProps.setPointRadius(tongue, 1);
-            RenderProps.setLineWidth(tongue, 1);
-            RenderProps.setLineStyle(tongue.getMuscleBundles(), LineStyle.CYLINDER);
-            RenderProps.setLineRadius(tongue.getMuscleBundles(), 0.3);
-            RenderProps.setVisible(tongue.getNodes(), false);
-            RenderProps.setVisible(tongue.getElements(), true);
-            RenderProps.setLineWidth(tongue.getElements(), 1);
-
-            break;
-         case HexElementMuscles:
-            tongue = FemMuscleTongueDemo.createFemMuscleTongue (useLinearMaterial);
-            tongue.scaleDistance(m2mm);
-            
-//            GenericMuscle mat = new GenericMuscle();
-            // mat.setMaxStress(60000);
-//            tongue.setMuscleMaterial(mat);
-            
-            useIncompressibleConstraint = false; // hard incompressibility unstable with element muscles
-
-            FemMuscleTongueDemo.addExciters(tongue);
-            
-            tongue.setElementWidgetSize(0);
-            tongue.setDirectionRenderLen(0.5);
-            // tongue.setSurfaceRendering (SurfaceRender.Strain);
-            tongue.setSurfaceRendering(SurfaceRender.None);
-            // tongue.setSurfaceRendering(SurfaceRender.Shaded);
-            RenderProps.setVisible(tongue.getElements(), true);
-            RenderProps.setVisible(tongue.getNodes(), false);
-            RenderProps.setLineStyle(tongue.getMuscleBundles(), LineStyle.LINE);
-            RenderProps.setLineWidth(tongue.getMuscleBundles(), 2);
-            RenderProps.setVisible(tongue.getMuscleBundles(), true);
-            RenderProps.setLineWidth(tongue.getElements(), 1);
-
-            break;         
-         default: 
-            System.err.println("unknown tongue type "+tt);
-            return;
-      }
-
-
-      if (useIncompressibleConstraint) {
-         tongue.setIncompressible(IncompMethod.AUTO);
-      }
-      else {
-         tongue.setIncompressible(IncompMethod.OFF);
-      }
-
-      RigidTransform3d tongueBackward = new RigidTransform3d();
-      tongueBackward.p.x = 2.0; // mm
-      tongue.transformGeometry(tongueBackward);
-      
-      myJawModel.addModel(tongue);
-
-   }
-
-   public static Integer[] readIntList(String fileName) {
-      ArrayList<Integer> intList = new ArrayList<Integer>();
-      try {
-         ReaderTokenizer rtok = new ReaderTokenizer(new FileReader(fileName));
-         while (rtok.nextToken() != ReaderTokenizer.TT_EOF) {
-            rtok.pushBack();
-            intList.add(rtok.scanInteger());
          }
-      } catch (IOException e) {
-         e.printStackTrace();
       }
-      return intList.toArray(new Integer[intList.size()]);
-   }
-   
-   /**
-    * Creates a single output probe on an FEM node near the edge
-    * of the tongue.
-    *
-    * The node is selected by searching backward through the node
-    * list for the last dynamic node.
-    */
-   protected void addTongueProbe() {
 
-      if (tongue == null) {
+      if (slBundle == null) {
          System.err.println(
-            "Cannot add tongue probe: tongue is null");
+            "Could not find SL muscle bundle");
          return;
       }
 
-
-      // Find the last dynamic FEM node to attach probe
-
-      probeNode = null;
+      FemNode3d probeNode = null;
 
       for (int i = tongue.getNodes().size() - 1; i >= 0; i--) {
 
-         FemNode3d node =
-            tongue.getNode(i);
+         FemNode3d node = tongue.getNode(i);
 
          if (node.isDynamic()) {
             probeNode = node;
@@ -307,334 +70,93 @@ public class InverseJawTongue extends BadinJawHyoid {
          }
       }
 
-
       if (probeNode == null) {
          System.err.println(
-            "Could not find a dynamic tongue node for probe");
+            "Could not find dynamic tongue node");
          return;
       }
 
+      TargetPoint target = tcon.addPointTarget(probeNode);
 
-      // Make the probed node visible
+      tcon.setL2Regularization(0.01);
 
-      RenderProps.setVisible(
-         probeNode,
-         true);
+      double startTime = 0.0;
+      double stopTime = 0.1;
 
-      RenderProps.setPointStyle(
-         probeNode,
-         PointStyle.SPHERE);
+      double x0 = probeNode.getPosition().x;
+      double y0 = probeNode.getPosition().y;
+      double z0 = probeNode.getPosition().z;
 
-      RenderProps.setPointColor(
-         probeNode,
-         Color.YELLOW);
+      double displacement = 5.0;
 
-      RenderProps.setPointRadius(
-         probeNode,
-         4.0);
+      NumericInputProbe targetProbe =
+         new NumericInputProbe(
+            target, "position", startTime, stopTime);
 
+      targetProbe.setName("tongue target positions");
 
-      // Print information
-      System.out.println(
-         "Tongue edge probe");
+      targetProbe.addData(
+         new double[] {
+            x0, y0, z0,
+            x0 + displacement, y0, z0
+         },
+         stopTime);
 
-      System.out.println(
-         "Selected FEM node: "
-         + probeNode.getNumber());
+      targetProbe.setInterpolationOrder(
+         Interpolation.Order.Cubic);
 
-      System.out.println(
-         "Initial position: "
-         + probeNode.getPosition());
+      addInputProbe(targetProbe);
 
-      System.out.println(
-         "Dynamic: "
-         + probeNode.isDynamic());
+      NumericOutputProbe excitationProbe =
+         InverseManager.createOutputProbe(
+            tcon,
+            ProbeID.COMPUTED_EXCITATIONS,
+            null,
+            startTime,
+            stopTime,
+            -1);
 
+      excitationProbe.setName("tongue excitations");
 
-      // Create output probe
+      addOutputProbe(excitationProbe);
 
-      NumericOutputProbe probe =
+      NumericOutputProbe positionProbe =
          new NumericOutputProbe(
             probeNode,
             "position",
-            "tongue_probe.txt",
+            null,
             0.001);
 
+      positionProbe.setName("tongue node positions");
 
-      probe.setName(
-         "tongue probe");
+      positionProbe.setStartStopTimes(
+         startTime,
+         stopTime);
 
+      addOutputProbe(positionProbe);
 
-      probe.setStartStopTimes(
-         0.0,
-         1.0);
+      TracingProbe targetTracing =
+         addTracingProbe(
+            target, "position", startTime, stopTime);
 
+      targetTracing.setName("target tracing");
 
-      addOutputProbe(
-         probe);
+      RenderProps.setLineColor(
+         targetTracing, Color.CYAN);
+
+      TracingProbe sourceTracing =
+         addTracingProbe(
+            probeNode, "position", startTime, stopTime);
+
+      sourceTracing.setName("source tracing");
+
+      RenderProps.setLineColor(
+         sourceTracing, Color.RED);
+
+      tcon.setProbeDuration(stopTime);
+
+      // Debug information
+      System.out.println(
+         "Working directory: " + workingDir.getAbsolutePath());
    }
-
-
-   // creates inverse controller, currently hardcoded distance 
-   
-   protected TrackingController trackingController = null;
-   protected TargetPoint probeTarget = null;
-
-   protected void addProbeInverseController() {
-      if (tongue == null || probeNode == null) {
-         System.err.println(
-            "Cannot create inverse controller");
-         return;
-      }
-
-      trackingController = new TrackingController(myJawModel, "probeTracking");
-      addController(trackingController);
-
-      // Add only the SL to the exciter
-      MuscleBundle slBundle = null;
-
-      for (MuscleBundle bundle : tongue.getMuscleBundles()) {
-         if (bundle.getName() == ("SL")) {
-            slBundle = bundle;
-            trackingController.addExciter(slBundle);
-            break;
-         }
-      }
-
-      probeTarget = trackingController.addPointTarget(probeNode);
-      trackingController.setL2Regularization(0.01);
-      
-      // TEST DUMMY VALUES
-      double startTime = 0.0;
-      double stopTime = 1.0;
-      double displacement = 5.0;
-
-      Point3d p0 = new Point3d(probeNode.getPosition());
-      double x0 = p0.x;
-      double y0 = p0.y;
-      double z0 = p0.z;
-
-      NumericInputProbe targetProbe = new NumericInputProbe(probeTarget, "position", startTime, stopTime);
-      targetProbe.setName("tongue probe target positions");
-      // TEST DISPLACEMENT, THIS SHOULD BE MODIFIABLE
-      targetProbe.addData(new double[] {x0, y0, z0, x0 + displacement}, stopTime);
-      targetProbe.setInterpolationOrder(Interpolation.Order.Cubic);
-      addInputProbe(targetProbe);
-      
-      // OUTPUT FILES
-      NumericOutputProbe excitationProbe = InverseManager.createOutputProbe(trackingController, ProbeID.COMPUTED_EXCITATIONS, "computed_excitations.txt", startTime, stopTime, -1);
-      addOutputProbe(excitationProbe);
-
-      NumericOutputProbe sourceProbe = InverseManager.createOutputProbe(trackingController, ProbeID.SOURCE_POSITIONS, "tracked_probe_positions.txt", startTime, stopTime, -1);
-      addOutputProbe(sourceProbe);
-
-      InverseManager.addInversePanel(this, trackingController);
-      trackingController.setProbeDuration(stopTime);
-
-      // DEBUG 
-      System.out.println("Inverse tracking controller created.");
-      System.out.println("Target starts at: " + p0);
-   }
-
-   public static FemNode3d[] getHyoidAttachments(FemModel3d fem) {
-      Integer[] attachedNodeIndices =
-         readIntList(BadinJawHyoid.regGeomDir + "hyoidAttachmentsPartial.txt");
-      return getAttachments(fem, attachedNodeIndices);
-   }
-
-   public static FemNode3d[] getJawAttachments(FemModel3d fem) {
-      Integer[] attachedNodeIndices =
-         readIntList(BadinJawHyoid.regGeomDir + "jawAttachmentsStephanie.txt");
-      return getAttachments(fem, attachedNodeIndices);
-   }
-
-   private static FemNode3d[] getAttachments(FemModel3d fem,
-      Integer[] attachedNodeIndices) {
-      ArrayList<FemNode3d> attachedNodes = new ArrayList<FemNode3d>();
-      for (Integer idx : attachedNodeIndices) {
-         attachedNodes.add(fem.getNode(idx));
-      }
-      return attachedNodes.toArray(new FemNode3d[0]);
-   }
-
-   public void attachTongueToJaw() {
-      RigidBody jaw = myJawModel.rigidBodies().get("jaw");
-      RigidBody hyoid = myJawModel.rigidBodies().get("hyoid");
-      FemMuscleModel tongue = (FemMuscleModel)myJawModel.models().get(0);
-      attachTongueToJaw(myJawModel, tongue, jaw, hyoid);
-   }
-
-   public static void attachTongueToJaw(MechModel mech, FemMuscleModel tongue,
-      RigidBody jaw, RigidBody hyoid) {
-      for (FemNode n : tongue.getNodes()) {
-         n.setDynamic(true);
-         n.setRenderProps(null);
-      }
-      // set styloglossus insertion points non-dynamic
-      tongue.getNode(tongue.getNodes().size() - 1).setDynamic(false);
-      tongue.getNode(tongue.getNodes().size() - 2).setDynamic(false);
-
-      for (FemNode3d n : getJawAttachments(tongue)) {
-         attachNode(mech, jaw, n, Color.RED);
-      }
-
-      for (FemNode3d n : getHyoidAttachments(tongue)) {
-         attachNode(mech, hyoid, n, Color.BLUE);
-      }
-
-   }
-
-   public static void attachNode(MechModel mech, RigidBody body, FemNode node,
-      Color color) {
-      mech.attachPoint(node, body);
-      RenderProps.setPointColor(node, color);
-      RenderProps.setVisible(node, true);
-   }
-
-   public void addContact(String bodyName) {
-      FemMuscleModel tongue =
-         (FemMuscleModel)myJawModel.findComponent("models/0");
-      if (tongue == null)
-         return;
-      RigidBody body = myJawModel.rigidBodies().get(bodyName);
-      RenderProps.setVisible(body, true);
-      myJawModel.setCollisionBehavior(tongue, body, true);
-   }
-
-   public void showCollisions(boolean visible) {
-      CollisionManager collisions = myJawModel.getCollisionManager();
-      RenderProps.setVisible(collisions, visible);
-      RenderProps.setEdgeWidth(collisions, 2);
-      RenderProps.setEdgeColor(collisions, new Color(0f, 0.4f, 0.4f));
-      RenderProps.setLineWidth(collisions, 2);
-      RenderProps.setLineColor(collisions, new Color(0f, 0f, 0.5f));
-      collisions.setContactNormalLen(-5.0);
-      collisions.setDrawContactNormals(true);
-   }
-
-   // public void addSoftPalate () {
-   // try {
-   // SoftPalateDemo palate = new SoftPalateDemo ("softpalate");
-   // MechModel spMech = (MechModel)palate.models ().get (0);
-   // spMech.scaleDistance (BadinDataDemo.mm2m);
-   // RigidTransform3d X = new RigidTransform3d ();
-   // X.p.set (0.00571704, -0.12648, 0.0327923);
-   // X.R.setAxisAngle (0, 0, 1, Math.PI / 2);
-   // spMech.transformGeometry (X);
-   // for (RigidBody body : spMech.rigidBodies ()) {
-   // myJawModel.addRigidBody (body);
-   // }
-   // myJawModel.addModel ((FemModel3d)spMech.models ().get (0));
-   // }
-   // catch (IOException e) {
-   // e.printStackTrace ();
-   // }
-   // }
-
-   ControlPanel myControlPanel = null;
-
-   public void attach(DriverInterface driver) {
-      super.attach(driver);
-
-      if (tongue != null) {
-         myControlPanel =
-            FemControlPanel.createControlPanel(this, tongue, myJawModel);
-         FemControlPanel.createMusclePanel(
-            this, tongue, /* exciters */true);
-      }
-
-      // HexTongueDemo.addInProbes (this, tongue, duration);
-      // HexTongueDemo.addOutProbes (this, tongue, duration);
-      
-
-      File workingDir = new File(ArtisynthPath.getSrcRelativePath(
-         InverseJawTongue.class, "data/jtdata/jawtongue"));
-      if (workingDir.exists()) {
-         ArtisynthPath.setWorkingDir(workingDir);
-      }
-
-      /*
-       * setup camera for video
-       */
-
-      // GLViewerFrame vf = (GLViewerFrame)driver.getFrame();
-      GLViewer v = driver.getViewer();
-      if (v != null) {
-         v.setOrthographicView(true);
-         v.setGridVisible(true);
-         // vm.setBackgroundColor (Color.WHITE);
-         // vc.setAxialView (AxisAlignedRotation.Front);
-         // vc.getGrid ().setColor (Color.BLACK);
-         // vc.getGrid ().setDivisionColor (new Color (0.6f, 0.6f, 0.6f));
-         // vc.getGrid ().setPosition (gridPos);
-         // vc.getGrid ().setLineWidth (2);
-
-         // v.setOrthogonal (6, 1, 1000);
-         v.setEye(new Point3d(100, -700, 95));
-         v.setCenter(new Point3d(100, 0, 95));
-      }
-      // RigidTransform3d sagittalClip = new RigidTransform3d(
-      // new Vector3d(100, 0, 95),
-      // new AxisAngle(1, 0, 0, Math.PI/2));
-
-      // GLClipPlane clip = vc.getToolBar ().addClipPlane ();
-      // clip.setOffset (0.25);
-      // clip.setGridVisible (false);
-      // clip.setDragger (DraggerType.None);
-
-   }
-
-   public void loadProbes() {
-      String modelDir;
-      if (useLinearMaterial)
-         modelDir = "lin/";
-      else {
-         if (useIncompressibleConstraint)
-            modelDir = "hyp/";
-         else
-            modelDir = "bulk/";
-      }
-
-      File outputDataDir =
-         new File(ArtisynthPath.getSrcRelativePath(this, "data/jtdata/"
-            + modelDir + taskName));
-      if (outputDataDir.exists()) {
-         ArtisynthPath.setWorkingDir(outputDataDir);
-      }
-
-      NumericOutputProbe op =
-         new NumericOutputProbe(this, "jawContour", "jawcontour.txt", 0.1);
-      op.setName("jaw contour");
-      op.setStartStopTimes(0, 1);
-      addOutputProbe(op);
-
-      op =
-         new NumericOutputProbe(
-            this, "tongueContour", "tonguecontour.txt", 0.1);
-      op.setName("tongue contour");
-      op.setStartStopTimes(0, 1);
-      addOutputProbe(op);
-   }
-
-   public double[] getTongueContourTols() {
-      return new double[] { 0.1, 0.1 };
-   }
-
-   protected PolygonalMesh tonguemesh = null;
-   protected LinkedList<Vertex3d> tonguevertices = null;
-
-   public VectorNd getTongueContour() {
-      if (tonguemesh == null || tonguevertices == null) {
-         tonguemesh = ((FemModel3d)myJawModel.models().get(0)).getSurfaceMesh();
-         tonguevertices =
-            getContourVertices(
-               tonguemesh, getTongueContourTols()[0], getTongueContourTols()[1]);
-         tongueContour = new VectorNd(tonguevertices.size() * 2);
-         System.out.println(tonguevertices.size() + "tongue contour pnts, "
-            + getTongueContourTols()[0] + " tol");
-      }
-      getMeshContour(tongueContour, tonguevertices, null);
-      return tongueContour;
-   }
-
 }

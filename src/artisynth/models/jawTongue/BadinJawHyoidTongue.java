@@ -367,8 +367,10 @@ public class BadinJawHyoidTongue extends BadinJawHyoid {
 
       // HexTongueDemo.addInProbes (this, tongue, duration);
       // HexTongueDemo.addOutProbes (this, tongue, duration);
-      removeAllInputProbes();
-      removeAllOutputProbes();
+      if (!(this instanceof InverseJawTongue)) {
+         removeAllInputProbes();
+         removeAllOutputProbes();
+      }
 
       File workingDir = new File(ArtisynthPath.getSrcRelativePath(
          BadinJawHyoidTongue.class, "data/jtdata/jawtongue"));
